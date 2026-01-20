@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real Estate Comp Inventory Tracker</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Real Estate Comp Inventory Tracker</h1>
+            <p>Find inventory within your comp price range</p>
+        </header>
+
+        <div class="main-content">
+            <!-- Input Form -->
+            <div class="card">
+                <h2>Search Parameters</h2>
+                <form id="searchForm">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="zip_code">Zip Code *</label>
+                            <input type="text" id="zip_code" name="zip_code" required placeholder="e.g., 90210">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="source">Data Source</label>
+                            <select id="source" name="source">
+                                <option value="zillow">Zillow</option>
+                                <option value="redfin">Redfin</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="time_period">Comp Time Period (months)</label>
+                            <input type="number" id="time_period" name="time_period" value="12" min="1" max="36">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="price_tolerance">Price Tolerance (%)</label>
+                            <input type="number" id="price_tolerance" name="price_tolerance" value="10" min="1" max="50" step="1">
+                        </div>
+                    </div>
+
+                    <h3>Optional Filters</h3>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="beds">Bedrooms</label>
+                            <input type="number" id="beds" name="beds" placeholder="Any" min="0" max="10">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="baths">Bathrooms</label>
+                            <input type="number" id="baths" name="baths" placeholder="Any" min="0" max="10" step="0.5">
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="sqft_min">Min Sq Ft</label>
+                            <input type="number" id="sqft_min" name="sqft_min" placeholder="Any" min="0" step="100">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sqft_max">Max Sq Ft</label>
+                            <input type="number" id="sqft_max" name="sqft_max" placeholder="Any" min="0" step="100">
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn-primary">Analyze Market</button>
+                </form>
+            </div>
+
+            <!-- Loading State -->
+            <div id="loading" class="loading" style="display: none;">
+                <div class="spinner"></div>
+                <p>Scraping property data... This may take 30-60 seconds...</p>
+            </div>
+
+            <!-- Error Message -->
+            <div id="error" class="error" style="display: none;"></div>
+
+            <!-- Results -->
+            <div id="results" style="display: none;">
+                <!-- Summary Card -->
+                <div class="card">
+                    <h2>Market Analysis Summary</h2>
+                    <div class="summary-grid">
+                        <div class="stat-box">
+                            <div class="stat-label">Comp Price</div>
+                            <div class="stat-value" id="compPrice">-</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Price Range</div>
+                            <div class="stat-value" id="priceRange">-</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Comps Found</div>
+                            <div class="stat-value" id="compCount">-</div>
+                        </div>
+                        <div class="stat-box">
+                            <div class="stat-label">Matching Inventory</div>
+                            <div class="stat-value highlight" id="inventoryCount">-</div>
+                        </div>
+                    </div>
+
+                    <div class="config-summary" id="configSummary"></div>
+                </div>
+
+                <!-- Recent Comps -->
+                <div class="card">
+                    <h2>Recent Comparable Sales</h2>
+                    <div class="table-container">
+                        <table id="compsTable">
+                            <thead>
+                                <tr>
+                                    <th>Address</th>
+                                    <th>Price</th>
+                                    <th>Beds</th>
+                                    <th>Baths</th>
+                                    <th>Sq Ft</th>
+                                    <th>Sold Date</th>
+                                </tr>
+                            </thead>
+                            <tbody id="compsBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Current Inventory -->
+                <div class="card">
+                    <h2>Current Inventory in Range</h2>
+                    <div class="table-container">
+                        <table id="inventoryTable">
+                            <thead>
+                                <tr>
+                                    <th>Address</th>
+                                    <th>Price</th>
+                                    <th>Beds</th>
+                                    <th>Baths</th>
+                                    <th>Sq Ft</th>
+                                    <th>% vs Comp</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inventoryBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('searchForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            // Show loading, hide results/errors
+            document.getElementById('loading').style.display = 'block';
+            document.getElementById('results').style.display = 'none';
+            document.getElementById('error').style.display = 'none';
+
+            // Get form data
+            const formData = {
+                zip_code: document.getElementById('zip_code').value,
+                source: document.getElementById('source').value,
+                time_period: document.getElementById('time_period').value,
+                price_tolerance: document.getElementById('price_tolerance').value,
+                beds: document.getElementById('beds').value || null,
+                baths: document.getElementById('baths').value || null,
+                sqft_min: document.getElementById('sqft_min').value || null,
+                sqft_max: document.getElementById('sqft_max').value || null,
+            };
+
+            try {
+                const response = await fetch('/analyze', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(formData)
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    displayResults(data);
+                } else {
+                    showError(data.error || 'An error occurred');
+                }
+            } catch (error) {
+                showError('Network error: ' + error.message);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        });
+
+        function displayResults(data) {
+            // Update summary stats
+            document.getElementById('compPrice').textContent =
+                data.comp_price ? '$' + data.comp_price.toLocaleString() : 'N/A';
+
+            if (data.price_range.min && data.price_range.max) {
+                document.getElementById('priceRange').textContent =
+                    '$' + Math.round(data.price_range.min).toLocaleString() + ' - $' +
+                    Math.round(data.price_range.max).toLocaleString();
+            } else {
+                document.getElementById('priceRange').textContent = 'N/A';
+            }
+
+            document.getElementById('compCount').textContent = data.comp_count;
+            document.getElementById('inventoryCount').textContent =
+                data.filtered_inventory_count + ' / ' + data.total_inventory;
+
+            // Update config summary
+            const config = data.config;
+            let configHtml = '<p><strong>Settings:</strong> ';
+            configHtml += config.time_period_months + ' month comps, ';
+            configHtml += config.price_tolerance_pct + '% tolerance';
+            if (config.beds) configHtml += ', ' + config.beds + ' beds';
+            if (config.baths) configHtml += ', ' + config.baths + ' baths';
+            if (config.sqft_range) {
+                configHtml += ', ' + config.sqft_range[0].toLocaleString() + '-' +
+                              config.sqft_range[1].toLocaleString() + ' sq ft';
+            }
+            configHtml += '</p>';
+            document.getElementById('configSummary').innerHTML = configHtml;
+
+            // Populate comps table
+            const compsBody = document.getElementById('compsBody');
+            compsBody.innerHTML = '';
+            data.comps.forEach(comp => {
+                const row = createPropertyRow(comp, true);
+                compsBody.appendChild(row);
+            });
+
+            // Populate inventory table
+            const inventoryBody = document.getElementById('inventoryBody');
+            inventoryBody.innerHTML = '';
+            data.inventory.forEach(prop => {
+                const row = createPropertyRow(prop, false, data.comp_price);
+                inventoryBody.appendChild(row);
+            });
+
+            // Show results
+            document.getElementById('results').style.display = 'block';
+        }
+
+        function createPropertyRow(property, isSold, compPrice = null) {
+            const row = document.createElement('tr');
+
+            const addressCell = document.createElement('td');
+            addressCell.textContent = property.address || 'N/A';
+            row.appendChild(addressCell);
+
+            const priceCell = document.createElement('td');
+            priceCell.textContent = property.price ? '$' + property.price.toLocaleString() : 'N/A';
+            row.appendChild(priceCell);
+
+            const bedsCell = document.createElement('td');
+            bedsCell.textContent = property.beds || '-';
+            row.appendChild(bedsCell);
+
+            const bathsCell = document.createElement('td');
+            bathsCell.textContent = property.baths || '-';
+            row.appendChild(bathsCell);
+
+            const sqftCell = document.createElement('td');
+            sqftCell.textContent = property.sqft ? property.sqft.toLocaleString() : '-';
+            row.appendChild(sqftCell);
+
+            if (isSold) {
+                const dateCell = document.createElement('td');
+                dateCell.textContent = property.sold_date || '-';
+                row.appendChild(dateCell);
+            } else {
+                const pctCell = document.createElement('td');
+                if (compPrice && property.price) {
+                    const pct = ((property.price - compPrice) / compPrice * 100).toFixed(1);
+                    pctCell.textContent = (pct > 0 ? '+' : '') + pct + '%';
+                    pctCell.className = pct > 0 ? 'positive' : 'negative';
+                } else {
+                    pctCell.textContent = '-';
+                }
+                row.appendChild(pctCell);
+            }
+
+            return row;
+        }
+
+        function showError(message) {
+            const errorDiv = document.getElementById('error');
+            errorDiv.textContent = 'Error: ' + message;
+            errorDiv.style.display = 'block';
+        }
+    </script>
+</body>
+</html>
